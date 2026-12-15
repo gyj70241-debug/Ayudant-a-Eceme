@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
-import { ShieldCheck, User } from 'lucide-react';
+import { Eye, EyeOff, ShieldCheck, User } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { hashPasscode, verifyPasscode } from '../lib/passcode';
 import {
@@ -116,6 +116,7 @@ export function LoginScreen({
   const [selectedRole, setSelectedRole] = useState<AppUserRole>('ADMINISTRADOR');
   const [username, setUsername] = useState('ADMIN');
   const [passcode, setPasscode] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
@@ -125,11 +126,10 @@ export function LoginScreen({
     if (!hasAnyAdmin) {
       setSelectedRole('ADMINISTRADOR');
       setUsername((prev) => prev || 'ADMIN');
-    } else {
-      setSelectedRole('USUARIO');
-      setUsername((prev) => (prev === 'ADMIN' ? '' : prev));
+    } else if (defaultAdmin && selectedRole === 'ADMINISTRADOR') {
+      setUsername((prev) => (prev === '' || prev === 'ADMIN' ? defaultAdmin.username : prev));
     }
-  }, [isLoadingUsers, hasAnyAdmin]);
+  }, [isLoadingUsers, hasAnyAdmin, defaultAdmin, selectedRole]);
 
   if (fatalError) {
     throw fatalError;
@@ -140,6 +140,7 @@ export function LoginScreen({
   const handleRoleSwitch = (nextRole: AppUserRole) => {
     setSelectedRole(nextRole);
     setErrorMessage(null);
+    setShowPasscode(false);
     if (nextRole === 'ADMINISTRADOR') {
       setPasscode('');
       setUsername(defaultAdmin ? defaultAdmin.username : 'ADMIN');
@@ -445,8 +446,9 @@ export function LoginScreen({
                       </label>
                       <input
                         id="login-username"
+                        name="institutional-id"
                         type="text"
-                        autoComplete="username"
+                        autoComplete="off"
                         value={username}
                         maxLength={APP_USER_LIMITS.username.max}
                         onChange={(e) => {
@@ -465,24 +467,40 @@ export function LoginScreen({
                     {selectedRole === 'USUARIO' && (
                       <div>
                         <label
-                          htmlFor="login-passcode"
+                          htmlFor="login-access-code"
                           className="block text-xs font-extrabold uppercase tracking-[0.06em] text-[#f1f5f9] drop-shadow mb-1.5"
                         >
                           CLAVE DE ACCESO
                         </label>
-                        <input
-                          id="login-passcode"
-                          type="password"
-                          autoComplete="current-password"
-                          value={passcode}
-                          maxLength={APP_USER_LIMITS.passcode.max}
-                          onChange={(e) => {
-                            setErrorMessage(null);
-                            setPasscode(e.target.value);
-                          }}
-                          placeholder="INGRESE SU CLAVE DE ACCESO"
-                          className="login-hud-input normal-case w-full rounded-[5px] px-3.5 py-2.5 text-sm font-bold placeholder:text-[#cbd5e1]/75 placeholder:uppercase focus:outline-none"
-                        />
+                        <div className="relative">
+                          <input
+                            id="login-access-code"
+                            name="access-code"
+                            type={showPasscode ? 'text' : 'password'}
+                            autoComplete="off"
+                            spellCheck={false}
+                            value={passcode}
+                            maxLength={APP_USER_LIMITS.passcode.max}
+                            onChange={(e) => {
+                              setErrorMessage(null);
+                              setPasscode(e.target.value);
+                            }}
+                            placeholder="INGRESE SU CLAVE DE ACCESO"
+                            className="login-hud-input normal-case w-full rounded-[5px] pl-3.5 pr-10 py-2.5 text-sm font-bold placeholder:text-[#cbd5e1]/75 placeholder:uppercase focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPasscode((prev) => !prev)}
+                            className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-300 hover:text-white cursor-pointer"
+                            aria-label={showPasscode ? 'Ocultar clave' : 'Mostrar clave'}
+                          >
+                            {showPasscode ? (
+                              <EyeOff className="w-4 h-4" aria-hidden="true" />
+                            ) : (
+                              <Eye className="w-4 h-4" aria-hidden="true" />
+                            )}
+                          </button>
+                        </div>
                       </div>
                     )}
 
