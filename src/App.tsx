@@ -93,6 +93,11 @@ function RequerimientosApp() {
       },
       (error) => {
         setIsLoadingUsers(false);
+        const code = (error as { code?: string })?.code ?? '';
+        if (code === 'unavailable' || code === 'failed-precondition') {
+          console.warn('Conexión temporalmente restringida con Firestore (app_users):', error);
+          return;
+        }
         try {
           handleFirestoreError(error, OperationType.LIST, 'app_users');
         } catch (wrappedError) {
@@ -138,6 +143,11 @@ function RequerimientosApp() {
         });
       },
       (error) => {
+        const code = (error as { code?: string })?.code ?? '';
+        if (code === 'unavailable' || code === 'failed-precondition') {
+          console.warn('Conexión temporalmente restringida con Firestore (app_config/main):', error);
+          return;
+        }
         try {
           handleFirestoreError(error, OperationType.GET, 'app_config/main');
         } catch (wrappedError) {
