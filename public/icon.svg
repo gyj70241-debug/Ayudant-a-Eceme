@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Reporte de Requerimientos Pendientes">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#232B20" />
+      <stop offset="100%" stop-color="#121710" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F2D78A" />
+      <stop offset="50%" stop-color="#C29F4C" />
+      <stop offset="100%" stop-color="#8A6B26" />
+    </linearGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#67E8F9" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)" />
+  <rect x="24" y="24" width="464" height="464" rx="76" fill="none" stroke="url(#gold)" stroke-width="10" />
+  <path d="M256 76 L392 128 V248 C392 336 334 402 256 436 C178 402 120 336 120 248 V128 Z" fill="#1E271B" stroke="url(#gold)" stroke-width="12" />
+  <line x1="256" y1="112" x2="256" y2="386" stroke="#E2E8F0" stroke-width="14" stroke-linecap="round" />
+  <line x1="214" y1="154" x2="298" y2="154" stroke="url(#gold)" stroke-width="14" stroke-linecap="round" />
+  <circle cx="256" cy="116" r="14" fill="url(#gold)" />
+  <path d="M168 214 Q212 194 256 214 Q300 194 344 214 L338 308 Q296 288 256 308 Q216 288 174 308 Z" fill="url(#cyan)" stroke="#E0F2FE" stroke-width="6" />
+  <line x1="256" y1="214" x2="256" y2="308" stroke="#0F172A" stroke-width="5" />
+  <path d="M170 356 Q256 392 342 356" fill="none" stroke="#84CC16" stroke-width="12" stroke-linecap="round" />
+</svg>

@@ -10,6 +10,7 @@ import {
   type AppUserRole,
 } from '../types/requerimiento';
 import { BackgroundVideoLayer } from './BackgroundVideoLayer';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginScreenProps {
   users: AppUserRecord[];
@@ -522,6 +523,11 @@ export function LoginScreen({
                 <span aria-hidden="true" className="login-hud-rivet" />
               </div>
             </div>
+          </div>
+
+          {/* Botón de instalación PWA en dispositivo */}
+          <div className="mt-4 flex justify-center">
+            <PWAInstallButton variant="login" />
           </div>
         </div>
       </div>

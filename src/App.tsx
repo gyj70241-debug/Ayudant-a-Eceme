@@ -14,6 +14,8 @@ import { BackgroundVideoLayer } from './components/BackgroundVideoLayer';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen } from './components/LoginScreen';
 import { MatrixToolbar, type StatusFilter } from './components/MatrixToolbar';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { ReceptionModule } from './components/ReceptionModule';
 import { RequirementsMatrix } from './components/RequirementsMatrix';
 import { UserPasswordModal } from './components/UserPasswordModal';
@@ -459,7 +461,8 @@ function RequerimientosApp() {
             )}
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <PWAInstallButton variant="dashboard" />
             {isAdmin ? (
               <button
                 type="button"
@@ -597,6 +600,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <RequerimientosApp />
+      <OfflineIndicator />
     </ErrorBoundary>
   );
 }
