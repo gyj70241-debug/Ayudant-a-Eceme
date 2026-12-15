@@ -572,8 +572,8 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
       thinkingLevel: 'low' | 'minimal';
       timeoutMs: number;
     }> = [
-      { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 25000 },
-      { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 25000 },
+      { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 40000 },
+      { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 45000 },
     ];
 
     let responseText: string | undefined;

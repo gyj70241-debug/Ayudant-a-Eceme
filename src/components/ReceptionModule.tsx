@@ -108,7 +108,7 @@ async function optimizeImageForUpload(file: File): Promise<File> {
 
   try {
     const bitmap = await createImageBitmap(file);
-    const maxDim = 1800;
+    const maxDim = 1400;
     const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
     const targetWidth = Math.max(1, Math.round(bitmap.width * scale));
     const targetHeight = Math.max(1, Math.round(bitmap.height * scale));
@@ -128,7 +128,7 @@ async function optimizeImageForUpload(file: File): Promise<File> {
     bitmap.close();
 
     const blob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((result) => resolve(result), 'image/jpeg', 0.84);
+      canvas.toBlob((result) => resolve(result), 'image/jpeg', 0.8);
     });
 
     if (!blob || blob.size >= file.size) {
@@ -192,7 +192,7 @@ async function postClassifyWithRetry(payload: {
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 55000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 65000);
 
     try {
       const response = await fetch('/api/classify-document', {
@@ -201,10 +201,17 @@ async function postClassifyWithRetry(payload: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
+        credentials: 'same-origin',
         cache: 'no-store',
         signal: controller.signal,
         body: JSON.stringify(payload),
       });
+
+      if (response.type === 'opaqueredirect' || response.redirected) {
+        throw new Error(
+          'El servidor redirigió la solicitud. Asegúrate de abrir la aplicación desde su enlace público publicado y actualizarla.',
+        );
+      }
 
       const responseText = await response.text();
       type ClassifyResponsePayload = {
@@ -1165,9 +1172,31 @@ export function ReceptionModule({
         {errorMessage && (
           <div
             role="alert"
-            className="mt-3 status-cell-nocumplio border px-3 py-2 text-xs font-extrabold uppercase tracking-wide"
+            className="mt-3 status-cell-nocumplio border px-3 py-2.5 text-xs font-extrabold uppercase tracking-wide flex flex-wrap items-center justify-between gap-2"
           >
-            {errorMessage}
+            <span>{errorMessage}</span>
+            {/conectar|servidor|actualiza|red|tiempo|redirigi/i.test(errorMessage) && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    if ('serviceWorker' in navigator) {
+                      const regs = await navigator.serviceWorker.getRegistrations();
+                      await Promise.all(regs.map((r) => r.unregister()));
+                    }
+                    if ('caches' in window) {
+                      const keys = await caches.keys();
+                      await Promise.all(keys.map((k) => caches.delete(k)));
+                    }
+                  } finally {
+                    window.location.reload();
+                  }
+                }}
+                className="btn-relief-slate px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap cursor-pointer"
+              >
+                ACTUALIZAR APP
+              </button>
+            )}
           </div>
         )}
 
