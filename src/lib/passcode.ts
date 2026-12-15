@@ -18,8 +18,14 @@ function hexToBytes(hex: string): Uint8Array | null {
 }
 
 async function derivePbkdf2Hex(plainText: string, salt: Uint8Array): Promise<string> {
+  if (typeof globalThis.crypto === 'undefined' || !globalThis.crypto.subtle) {
+    throw new Error(
+      'LA VERIFICACIÓN DE CLAVE REQUIERE UNA CONEXIÓN SEGURA (HTTPS). ABRE LA APLICACIÓN DESDE EL ENLACE HTTPS.',
+    );
+  }
+
   const encoder = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey(
+  const keyMaterial = await globalThis.crypto.subtle.importKey(
     'raw',
     encoder.encode(plainText),
     { name: 'PBKDF2' },

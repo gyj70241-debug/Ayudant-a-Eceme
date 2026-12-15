@@ -43,7 +43,7 @@ export function BackgroundVideoLayer({ variant }: BackgroundVideoLayerProps) {
         loop
         muted
         playsInline
-        preload="auto"
+        preload="metadata"
         disablePictureInPicture
         tabIndex={-1}
         className={`w-full h-full object-cover ${videoFilterClass}`}
