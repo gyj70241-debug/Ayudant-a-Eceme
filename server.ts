@@ -2,6 +2,7 @@ import 'dotenv/config';
 import type { NextFunction, Request, Response } from 'express';
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import mammoth from 'mammoth';
 import multer from 'multer';
 import path from 'path';
@@ -456,10 +457,17 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
     res.status(500).json({ error: message });
   });
 
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        hmr: false,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -476,7 +484,7 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Servidor activo en http://0.0.0.0:${PORT}`);
   });
 }
