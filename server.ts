@@ -8,7 +8,9 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   classifyDocumentPayload,
+  decodeJsonFilesPayload,
   MAX_FILE_SIZE_BYTES,
+  MAX_FILES_PER_REQUEST,
 } from './api/_lib/classifyDocument.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -20,10 +22,11 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
     fileSize: MAX_FILE_SIZE_BYTES,
+    files: MAX_FILES_PER_REQUEST,
   },
 });
 
-const uploadSingleFile = upload.single('file');
+const uploadAnyFiles = upload.any();
 
 async function startServer() {
   const app = express();
@@ -39,15 +42,31 @@ async function startServer() {
     }
     next();
   });
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '25mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, status: 'online' });
   });
 
-  app.post('/api/classify-document', (req, res) => {
-    uploadSingleFile(req, res, async (uploadErr: unknown) => {
+  app.post('/api/classify-document', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
+
+    if (contentType.includes('application/json')) {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const uploadedFiles = decodeJsonFilesPayload(body.files);
+      const result = await classifyDocumentPayload({
+        rawText: body.rawText,
+        suggestedRegistro: body.suggestedRegistro,
+        currentDate: body.currentDate,
+        uploadedFiles,
+      });
+      res.status(result.status).json(result.body);
+      return;
+    }
+
+    uploadAnyFiles(req, res, async (uploadErr: unknown) => {
       if (uploadErr) {
         if (uploadErr instanceof multer.MulterError && uploadErr.code === 'LIMIT_FILE_SIZE') {
           res.status(400).json({
@@ -64,11 +83,17 @@ async function startServer() {
         return;
       }
 
+      const filesList = Array.isArray(req.files)
+        ? req.files
+        : req.file
+          ? [req.file]
+          : [];
+
       const result = await classifyDocumentPayload({
         rawText: req.body?.rawText,
         suggestedRegistro: req.body?.suggestedRegistro,
         currentDate: req.body?.currentDate,
-        uploadedFile: req.file,
+        uploadedFiles: filesList,
       });
 
       res.status(result.status).json(result.body);

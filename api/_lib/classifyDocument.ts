@@ -1,8 +1,10 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import mammoth from 'mammoth';
 import path from 'path';
+import zlib from 'zlib';
 
 export const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
+export const MAX_FILES_PER_REQUEST = 10;
 
 const FIELD_LIMITS = {
   nroRegistro: 30,
@@ -27,7 +29,7 @@ export interface ClassifyDocumentInput {
   rawText?: unknown;
   suggestedRegistro?: unknown;
   currentDate?: unknown;
-  uploadedFile?: UploadedDocumentFile;
+  uploadedFiles?: UploadedDocumentFile[];
 }
 
 export interface ClassifiedDocumentItem {
@@ -46,6 +48,11 @@ export interface ClassifiedDocumentItem {
 export type ClassifyDocumentResult =
   | { status: 200; body: { items: ClassifiedDocumentItem[] } }
   | { status: 400 | 422 | 500 | 502; body: { error: string } };
+
+type InteractionInputPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mime_type: string; data: string }
+  | { type: 'document'; mime_type: string; data: string };
 
 function normalizeUpper(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
@@ -67,6 +74,322 @@ function buildSequentialRegistro(baseRegistro: string, offset: number): string {
   const minWidth = match[1].length >= 3 ? 3 : match[1].length;
   const formatted = String(nextNum).padStart(minWidth, '0');
   return `${formatted}${suffix}`.slice(0, FIELD_LIMITS.nroRegistro);
+}
+
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(Number(num)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+function extractTextFromZipXml(buffer: Buffer, targetPattern: RegExp): string {
+  // Minimal, zero-dependency ZIP central directory reader for .xlsx / .pptx / .odt XML content
+  const chunks: string[] = [];
+  let offset = 0;
+
+  while (offset + 30 <= buffer.length) {
+    const sig = buffer.readUInt32LE(offset);
+    if (sig !== 0x04034b50) {
+      break;
+    }
+
+    const flags = buffer.readUInt16LE(offset + 6);
+    const compression = buffer.readUInt16LE(offset + 8);
+    let compressedSize = buffer.readUInt32LE(offset + 18);
+    const fileNameLength = buffer.readUInt16LE(offset + 26);
+    const extraLength = buffer.readUInt16LE(offset + 28);
+    const nameStart = offset + 30;
+    const nameEnd = nameStart + fileNameLength;
+    const dataStart = nameEnd + extraLength;
+
+    if (nameEnd > buffer.length || dataStart > buffer.length) {
+      break;
+    }
+
+    const entryName = buffer.subarray(nameStart, nameEnd).toString('utf8');
+
+    // If data descriptor bit is set and compressedSize is 0, scan for next header
+    if ((flags & 0x08) !== 0 && compressedSize === 0) {
+      let nextPos = dataStart;
+      while (nextPos + 4 <= buffer.length) {
+        const candidate = buffer.readUInt32LE(nextPos);
+        if (candidate === 0x04034b50 || candidate === 0x02014b50) {
+          break;
+        }
+        nextPos++;
+      }
+      compressedSize = Math.max(0, nextPos - dataStart);
+    }
+
+    const dataEnd = Math.min(buffer.length, dataStart + compressedSize);
+
+    if (targetPattern.test(entryName) && dataEnd > dataStart) {
+      try {
+        const rawSlice = buffer.subarray(dataStart, dataEnd);
+        const xmlBuf =
+          compression === 8
+            ? zlib.inflateRawSync(rawSlice)
+            : compression === 0
+              ? rawSlice
+              : null;
+        if (xmlBuf) {
+          const xmlText = xmlBuf.toString('utf8');
+          const stripped = decodeXmlEntities(
+            xmlText
+              .replace(/<\/(p|row|tr|t|text:p|a:p|si|v)>/gi, '\n')
+              .replace(/<[^>]+>/g, ' '),
+          )
+            .replace(/[ \t]+/g, ' ')
+            .replace(/\n{2,}/g, '\n')
+            .trim();
+          if (stripped) {
+            chunks.push(stripped);
+          }
+        }
+      } catch {
+        // Ignore individual malformed ZIP entries and continue
+      }
+    }
+
+    offset = dataEnd;
+    if ((flags & 0x08) !== 0 && offset + 12 <= buffer.length) {
+      if (buffer.readUInt32LE(offset) === 0x08074b50) {
+        offset += 16;
+      } else {
+        offset += 12;
+      }
+    }
+  }
+
+  return chunks.join('\n').trim();
+}
+
+function stripRtfText(rtf: string): string {
+  return rtf
+    .replace(/\\par[d]?/g, '\n')
+    .replace(/\\'([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\[a-z]+-?\d* ?/gi, '')
+    .replace(/[{}]/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function extractReadableBinaryText(buffer: Buffer): string {
+  const utf8 = buffer
+    .toString('utf8')
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\u00C0-\u024F]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  const latin = buffer
+    .toString('latin1')
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return utf8.length >= latin.length ? utf8 : latin;
+}
+
+function resolveSupportedImageMime(ext: string, mime: string): string | null {
+  if (ext === '.png' || mime === 'image/png') return 'image/png';
+  if (ext === '.webp' || mime === 'image/webp') return 'image/webp';
+  if (ext === '.gif' || mime === 'image/gif') return 'image/gif';
+  if (ext === '.heic' || mime === 'image/heic') return 'image/heic';
+  if (ext === '.heif' || mime === 'image/heif') return 'image/heif';
+  if (
+    ext === '.jpg' ||
+    ext === '.jpeg' ||
+    ext === '.jfif' ||
+    mime === 'image/jpeg' ||
+    mime === 'image/jpg'
+  ) {
+    return 'image/jpeg';
+  }
+  if (mime.startsWith('image/')) {
+    return 'image/jpeg';
+  }
+  return null;
+}
+
+async function buildFileInputParts(
+  file: UploadedDocumentFile,
+  index: number,
+): Promise<InteractionInputPart[]> {
+  const originalName = file.originalname || `archivo_${index + 1}`;
+  const lowerName = originalName.toLowerCase();
+  const ext = path.extname(lowerName);
+  const mime = (file.mimetype || '').toLowerCase();
+
+  const isPdf = ext === '.pdf' || mime === 'application/pdf';
+  const isDocx =
+    ext === '.docx' ||
+    mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const isXlsx =
+    ext === '.xlsx' ||
+    mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const isPptx =
+    ext === '.pptx' ||
+    mime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  const isOdtOrOds =
+    ext === '.odt' ||
+    ext === '.ods' ||
+    mime === 'application/vnd.oasis.opendocument.text' ||
+    mime === 'application/vnd.oasis.opendocument.spreadsheet';
+  const isRtf = ext === '.rtf' || mime === 'application/rtf' || mime === 'text/rtf';
+  const isPlainText =
+    ext === '.txt' ||
+    ext === '.csv' ||
+    ext === '.tsv' ||
+    ext === '.md' ||
+    ext === '.json' ||
+    ext === '.xml' ||
+    ext === '.html' ||
+    ext === '.htm' ||
+    ext === '.eml' ||
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    mime === 'application/xml';
+
+  const imageMime = resolveSupportedImageMime(ext, mime);
+
+  if (isPdf) {
+    return [
+      {
+        type: 'document',
+        mime_type: 'application/pdf',
+        data: file.buffer.toString('base64'),
+      },
+      {
+        type: 'text',
+        text: `ARCHIVO ADJUNTO #${index + 1} (PDF: ${originalName}): Analiza e interpreta todas las páginas (texto digital o escaneado) de este PDF.`,
+      },
+    ];
+  }
+
+  if (imageMime) {
+    return [
+      {
+        type: 'image',
+        mime_type: imageMime,
+        data: file.buffer.toString('base64'),
+      },
+      {
+        type: 'text',
+        text: `ARCHIVO ADJUNTO #${index + 1} (IMAGEN: ${originalName}): Lee todo el texto impreso, sellos, fechas, numeración y disposiciones visibles en esta imagen.`,
+      },
+    ];
+  }
+
+  if (isDocx) {
+    const mammothResult = await mammoth.extractRawText({ buffer: file.buffer });
+    const extracted = (mammothResult.value || '').trim();
+    if (!extracted) {
+      throw new Error(`El archivo Word "${originalName}" no contiene texto legible.`);
+    }
+    return [
+      {
+        type: 'text',
+        text: `CONTENIDO DEL ARCHIVO WORD (${originalName}):\n${extracted.slice(0, 60000)}`,
+      },
+    ];
+  }
+
+  if (isXlsx) {
+    const extracted = extractTextFromZipXml(
+      file.buffer,
+      /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/i,
+    );
+    if (!extracted) {
+      throw new Error(`La hoja de cálculo "${originalName}" no contiene texto legible.`);
+    }
+    return [
+      {
+        type: 'text',
+        text: `CONTENIDO DEL ARCHIVO EXCEL (${originalName}):\n${extracted.slice(0, 60000)}`,
+      },
+    ];
+  }
+
+  if (isPptx) {
+    const extracted = extractTextFromZipXml(file.buffer, /^ppt\/slides\/slide\d+\.xml$/i);
+    if (!extracted) {
+      throw new Error(`La presentación "${originalName}" no contiene texto legible.`);
+    }
+    return [
+      {
+        type: 'text',
+        text: `CONTENIDO DE LA PRESENTACIÓN (${originalName}):\n${extracted.slice(0, 60000)}`,
+      },
+    ];
+  }
+
+  if (isOdtOrOds) {
+    const extracted = extractTextFromZipXml(file.buffer, /^content\.xml$/i);
+    if (!extracted) {
+      throw new Error(`El documento "${originalName}" no contiene texto legible.`);
+    }
+    return [
+      {
+        type: 'text',
+        text: `CONTENIDO DEL DOCUMENTO (${originalName}):\n${extracted.slice(0, 60000)}`,
+      },
+    ];
+  }
+
+  if (isRtf) {
+    const extracted = stripRtfText(file.buffer.toString('latin1'));
+    if (!extracted) {
+      throw new Error(`El archivo RTF "${originalName}" no contiene texto legible.`);
+    }
+    return [
+      {
+        type: 'text',
+        text: `CONTENIDO DEL ARCHIVO RTF (${originalName}):\n${extracted.slice(0, 60000)}`,
+      },
+    ];
+  }
+
+  if (isPlainText) {
+    const extracted = file.buffer.toString('utf8').trim();
+    if (!extracted) {
+      throw new Error(`El archivo de texto "${originalName}" está vacío.`);
+    }
+    return [
+      {
+        type: 'text',
+        text: `CONTENIDO DEL ARCHIVO (${originalName}):\n${extracted.slice(0, 60000)}`,
+      },
+    ];
+  }
+
+  // Fallback for legacy .doc or other document formats: try ZIP XML, then readable text extraction
+  const zipText = extractTextFromZipXml(file.buffer, /\.xml$/i);
+  const extracted = zipText || extractReadableBinaryText(file.buffer);
+  if (extracted.length < 10) {
+    throw new Error(
+      `No se pudo extraer texto legible de "${originalName}". Si es un archivo escaneado o antiguo, conviértelo a PDF o imagen (.jpg/.png).`,
+    );
+  }
+
+  return [
+    {
+      type: 'text',
+      text: `CONTENIDO EXTRAÍDO DE "${originalName}":\n${extracted.slice(0, 60000)}`,
+    },
+  ];
+}
+
+function parseJsonResponseText(raw: string): { items?: Array<Record<string, unknown>> } {
+  const trimmed = raw.trim();
+  const withoutFences = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(withoutFences) as { items?: Array<Record<string, unknown>> };
 }
 
 export async function classifyDocumentPayload(
@@ -102,35 +425,38 @@ export async function classifyDocumentPayload(
       typeof input.currentDate === 'string'
         ? normalizeUpper(input.currentDate, FIELD_LIMITS.fecha)
         : '';
-    const uploadedFile = input.uploadedFile;
+    const uploadedFiles = Array.isArray(input.uploadedFiles)
+      ? input.uploadedFiles.slice(0, MAX_FILES_PER_REQUEST)
+      : [];
 
-    if (!rawText && !uploadedFile) {
+    if (!rawText && uploadedFiles.length === 0) {
       return {
         status: 400,
         body: {
           error:
-            'Debes pegar el texto del radiograma o adjuntar un archivo PDF o Word (.docx) antes de procesar.',
+            'Debes pegar el texto del radiograma o adjuntar uno o más archivos antes de procesar.',
         },
       };
     }
 
-    if (rawText.length > 25000) {
+    if (rawText.length > 40000) {
       return {
         status: 400,
         body: {
           error:
-            'El texto del documento excede el límite máximo permitido (25,000 caracteres).',
+            'El texto del documento excede el límite máximo permitido (40,000 caracteres).',
         },
       };
     }
 
     const systemInstruction = `Eres un oficial especialista en mesa de partes y Plana Mayor del Ejército de Bolivia.
-Tu tarea es extraer, disgregar y clasificar con rigor administrativo militar toda la información de radiogramas, oficios, directivas o circulares recibidos en la Unidad (ya sea en texto plano, documentos Word, archivos PDF digitales/escaneados o fotografías/capturas de pantalla).
+Tu tarea es extraer, disgregar y clasificar con rigor administrativo militar toda la información de radiogramas, oficios, directivas, circulares o planillas recibidos en la Unidad (ya sea en texto plano, documentos Word/Excel/TXT/RTF, archivos PDF digitales/escaneados o fotografías/capturas de pantalla).
 
 IMPORTANTE — DISGREGACIÓN DE MÚLTIPLES DOCUMENTOS O REQUERIMIENTOS:
-- Un mismo archivo o texto puede contener UNO o VARIOS radiogramas/documentos independientes, o múltiples disposiciones diferenciadas dirigidas a distintas secciones de la Plana Mayor.
-- Analiza TODO el documento de inicio a fin. Si identificas más de un radiograma, oficio o requerimiento independiente (por ejemplo, varios radiogramas en distintas páginas/bloques o distintas órdenes asignables a diferentes secciones responsables), DEBES disgregar cada uno como un objeto separado dentro del arreglo "items", respetando su orden de aparición.
-- Si el archivo contiene un único radiograma o una sola disposición unificada, devuelve exactamente 1 elemento en "items".
+- Un mismo archivo, lote de archivos o texto puede contener UNO o VARIOS radiogramas/documentos independientes, o múltiples disposiciones diferenciadas dirigidas a distintas secciones de la Plana Mayor.
+- Analiza TODO el contenido de inicio a fin. Si identificas más de un radiograma, oficio o requerimiento independiente, DEBES disgregar cada uno como un objeto separado dentro del arreglo "items", respetando su orden de aparición.
+- Si varias imágenes corresponden a páginas del mismo radiograma único, consolídalo en 1 solo elemento coherente.
+- Si el contenido contiene un único radiograma o una sola disposición unificada, devuelve exactamente 1 elemento en "items".
 
 Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS):
 1. nroRegistro: Devuelve siempre cadena vacía "" (la aplicación genera automáticamente el N° REGISTRO correlativo interno de la Unidad; no copies el número de registro de la unidad emisora en este campo).
@@ -153,177 +479,75 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
 9. fechaReq: Fecha límite o plazo de cumplimiento establecido para ese requerimiento en formato DD-MMM-AAAA (meses ENE..DIC). Si NO especifica una fecha límite o plazo concreto, devuelve una cadena vacía "".
 10. fechaCumpl: Devuelve siempre "PENDIENTE".`;
 
-    let contents:
-      | string
-      | {
-          parts: Array<
-            | { inlineData: { mimeType: string; data: string } }
-            | { text: string }
-          >;
-        };
+    const inputParts: InteractionInputPart[] = [];
 
-    if (uploadedFile) {
-      const originalName = uploadedFile.originalname.toLowerCase();
-      const ext = path.extname(originalName);
-      const mime = uploadedFile.mimetype.toLowerCase();
-
-      const isPdf = ext === '.pdf' || mime === 'application/pdf';
-      const isDocx =
-        ext === '.docx' ||
-        mime ===
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-      const isLegacyDoc = ext === '.doc' || mime === 'application/msword';
-
-      const imageMimeType =
-        ext === '.png' || mime === 'image/png'
-          ? 'image/png'
-          : ext === '.webp' || mime === 'image/webp'
-            ? 'image/webp'
-            : ext === '.jpg' ||
-                ext === '.jpeg' ||
-                mime === 'image/jpeg' ||
-                mime === 'image/jpg'
-              ? 'image/jpeg'
-              : null;
-
-      if (isLegacyDoc) {
+    for (let i = 0; i < uploadedFiles.length; i++) {
+      try {
+        const fileParts = await buildFileInputParts(uploadedFiles[i], i);
+        inputParts.push(...fileParts);
+      } catch (fileErr) {
         return {
           status: 400,
           body: {
             error:
-              'El formato Word antiguo (.doc) no es compatible. Guarda el documento como .docx o .pdf e inténtalo nuevamente.',
+              fileErr instanceof Error
+                ? fileErr.message
+                : 'No se pudo leer uno de los archivos adjuntos.',
           },
         };
       }
-
-      if (!isPdf && !isDocx && !imageMimeType) {
-        return {
-          status: 400,
-          body: {
-            error:
-              'Formato de archivo no compatible. Adjunta un archivo PDF (.pdf), Word (.docx) o una imagen (.jpg, .png, .webp).',
-          },
-        };
-      }
-
-      if (isPdf) {
-        const pdfPrompt = rawText
-          ? `Analiza y clasifica íntegramente el documento PDF adjunto (incluyendo texto seleccionable o páginas escaneadas). Toma en cuenta también este texto o indicación adicional del operador:\n\n${rawText}`
-          : 'Analiza y clasifica íntegramente el documento PDF adjunto (incluyendo texto seleccionable o páginas escaneadas).';
-
-        contents = {
-          parts: [
-            {
-              inlineData: {
-                mimeType: 'application/pdf',
-                data: uploadedFile.buffer.toString('base64'),
-              },
-            },
-            { text: pdfPrompt },
-          ],
-        };
-      } else if (imageMimeType) {
-        const imagePrompt = rawText
-          ? `Lee con precisión todo el texto impreso, sellos, fechas, numeración y disposiciones visibles en esta fotografía o captura del documento militar. Toma en cuenta también esta nota adicional del operador:\n\n${rawText}`
-          : 'Lee con precisión todo el texto impreso, sellos, fechas, numeración y disposiciones visibles en esta fotografía o captura del documento militar y clasifícalo en el formato JSON solicitado.';
-
-        contents = {
-          parts: [
-            {
-              inlineData: {
-                mimeType: imageMimeType,
-                data: uploadedFile.buffer.toString('base64'),
-              },
-            },
-            { text: imagePrompt },
-          ],
-        };
-      } else {
-        const mammothResult = await mammoth.extractRawText({
-          buffer: uploadedFile.buffer,
-        });
-        const extractedDocxText = (mammothResult.value || '').trim();
-
-        if (!extractedDocxText && !rawText) {
-          return {
-            status: 400,
-            body: {
-              error:
-                'El archivo Word (.docx) no contiene texto legible para analizar.',
-            },
-          };
-        }
-
-        const combinedText = [
-          extractedDocxText
-            ? `CONTENIDO EXTRAÍDO DEL DOCUMENTO WORD (${uploadedFile.originalname}):\n${extractedDocxText.slice(0, 60000)}`
-            : '',
-          rawText ? `TEXTO ADICIONAL DEL OPERADOR:\n${rawText}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n');
-
-        contents = `Analiza y clasifica el siguiente documento militar:\n\n${combinedText}`;
-      }
-    } else {
-      contents = `Analiza y clasifica el siguiente documento militar:\n\n${rawText}`;
     }
 
+    if (rawText) {
+      inputParts.push({
+        type: 'text',
+        text: `TEXTO O INDICACIONES ADICIONALES DEL OPERADOR:\n\n${rawText}`,
+      });
+    }
+
+    inputParts.push({
+      type: 'text',
+      text: 'Extrae y clasifica todos los documentos o requerimientos en el formato JSON estructurado solicitado.',
+    });
+
     const classificationSchema = {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {
         items: {
-          type: Type.ARRAY,
+          type: 'array',
           description:
             'Arreglo de documentos, radiogramas o requerimientos disgregados en orden de aparición.',
           items: {
-            type: Type.OBJECT,
+            type: 'object',
             properties: {
               nroRegistro: {
-                type: Type.STRING,
-                description:
-                  'N° REGISTRO explícito si existe en ese elemento, o cadena vacía "" si debe autogenerarse.',
+                type: 'string',
+                description: 'Cadena vacía "" para generación automática correlativa.',
               },
               tipoDoc: {
-                type: Type.STRING,
-                description:
-                  'Tipo de documento (RADIOGRAMA, OFICIO, DIRECTIVA, CIRCULAR, etc.).',
+                type: 'string',
+                description: 'Tipo de documento (RADIOGRAMA, OFICIO, DIRECTIVA, CIRCULAR, etc.).',
               },
-              unidad: {
-                type: Type.STRING,
-                description: 'Unidad de origen.',
-              },
-              seccion: {
-                type: Type.STRING,
-                description: 'Sección de origen.',
-              },
-              nroDoc: {
-                type: Type.STRING,
-                description: 'Número de documento o S/N.',
-              },
+              unidad: { type: 'string', description: 'Unidad de origen.' },
+              seccion: { type: 'string', description: 'Sección de origen.' },
+              nroDoc: { type: 'string', description: 'Número de documento o S/N.' },
               fecha: {
-                type: Type.STRING,
+                type: 'string',
                 description: 'Fecha de emisión en formato DD-MMM-AAAA.',
               },
               sintesis: {
-                type: Type.STRING,
-                description:
-                  'Resumen ejecutivo en mayúsculas de la disposición o requerimiento.',
+                type: 'string',
+                description: 'Resumen ejecutivo en mayúsculas del requerimiento.',
               },
               seccionResp: {
-                type: Type.STRING,
-                description:
-                  'Sección responsable de la Plana Mayor (G-1, G-2, G-3, G-4, SAAD G-4, SAC., SIPD., SFAC., u otra).',
+                type: 'string',
+                description: 'Sección responsable de la Plana Mayor.',
               },
               fechaReq: {
-                type: Type.STRING,
-                description:
-                  'Fecha límite en formato DD-MMM-AAAA o cadena vacía si no existe plazo.',
+                type: 'string',
+                description: 'Fecha límite DD-MMM-AAAA o cadena vacía si no existe plazo.',
               },
-              fechaCumpl: {
-                type: Type.STRING,
-                description: 'Por defecto PENDIENTE.',
-              },
+              fechaCumpl: { type: 'string', description: 'Por defecto PENDIENTE.' },
             },
             required: [
               'nroRegistro',
@@ -345,11 +569,11 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
 
     const modelAttempts: Array<{
       model: string;
-      thinkingLevel: ThinkingLevel;
+      thinkingLevel: 'low' | 'minimal';
       timeoutMs: number;
     }> = [
-      { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 18000 },
-      { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 35000 },
+      { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 25000 },
+      { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 25000 },
     ];
 
     let responseText: string | undefined;
@@ -358,25 +582,26 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
     for (let attempt = 0; attempt < modelAttempts.length; attempt++) {
       const { model, thinkingLevel, timeoutMs } = modelAttempts[attempt];
       try {
-        const response = await Promise.race([
-          ai.models.generateContent({
+        const interaction = await Promise.race([
+          ai.interactions.create({
             model,
-            contents,
-            config: {
-              systemInstruction,
-              responseMimeType: 'application/json',
-              responseSchema: classificationSchema,
-              thinkingConfig: { thinkingLevel },
+            input: inputParts,
+            system_instruction: systemInstruction,
+            store: false,
+            generation_config: {
+              thinking_level: thinkingLevel,
+            },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: classificationSchema,
             },
           }),
           new Promise<never>((_, reject) =>
-            setTimeout(
-              () => reject(new Error(`TIMEOUT_${timeoutMs}MS`)),
-              timeoutMs,
-            ),
+            setTimeout(() => reject(new Error(`TIMEOUT_${timeoutMs}MS`)), timeoutMs),
           ),
         ]);
-        responseText = response.text;
+        responseText = interaction.output_text;
         lastError = undefined;
         break;
       } catch (err) {
@@ -401,11 +626,7 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
       throw lastError;
     }
 
-    const rawJson = (responseText ?? '{}').trim();
-    const parsed = JSON.parse(rawJson) as {
-      items?: Array<Record<string, unknown>>;
-    };
-
+    const parsed = parseJsonResponseText(responseText ?? '{}');
     const rawItems = Array.isArray(parsed.items) ? parsed.items.slice(0, 50) : [];
     if (rawItems.length === 0) {
       return {
@@ -453,4 +674,40 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
       },
     };
   }
+}
+
+export interface JsonFilePayload {
+  name?: unknown;
+  mimeType?: unknown;
+  dataBase64?: unknown;
+}
+
+export function decodeJsonFilesPayload(rawFiles: unknown): UploadedDocumentFile[] {
+  if (!Array.isArray(rawFiles)) return [];
+  const decoded: UploadedDocumentFile[] = [];
+
+  for (const entry of rawFiles.slice(0, MAX_FILES_PER_REQUEST)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const fileObj = entry as JsonFilePayload;
+    if (typeof fileObj.dataBase64 !== 'string' || !fileObj.dataBase64.trim()) continue;
+    const base64Clean = fileObj.dataBase64.includes(',')
+      ? fileObj.dataBase64.slice(fileObj.dataBase64.indexOf(',') + 1)
+      : fileObj.dataBase64;
+    const buffer = Buffer.from(base64Clean, 'base64');
+    if (buffer.length === 0 || buffer.length > MAX_FILE_SIZE_BYTES) continue;
+
+    decoded.push({
+      originalname:
+        typeof fileObj.name === 'string' && fileObj.name.trim()
+          ? fileObj.name.trim()
+          : `archivo_${decoded.length + 1}`,
+      mimetype:
+        typeof fileObj.mimeType === 'string' && fileObj.mimeType.trim()
+          ? fileObj.mimeType.trim()
+          : 'application/octet-stream',
+      buffer,
+    });
+  }
+
+  return decoded;
 }
