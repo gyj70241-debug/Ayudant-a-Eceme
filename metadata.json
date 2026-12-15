@@ -1,0 +1,6 @@
+{
+  "name": "Reporte de Requerimientos Pendientes",
+  "description": "Sistema de recepción, clasificación automática con IA y control en tiempo real de radiogramas y documentos militares.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

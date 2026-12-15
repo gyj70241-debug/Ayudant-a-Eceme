@@ -1,0 +1,249 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidStatus(val) {
+      return val is string && val in ['PENDIENTE', 'CUMPLIÓ', 'NO CUMPLIÓ'];
+    }
+
+    function isValidRole(val) {
+      return val is string && val in ['USUARIO', 'ADMINISTRADOR'];
+    }
+
+    function isValidRequerimiento(data) {
+      return data.keys().hasAll([
+        'nroRegistro',
+        'tipoDoc',
+        'unidad',
+        'seccion',
+        'nroDoc',
+        'fecha',
+        'sintesis',
+        'seccionResp',
+        'fechaReq',
+        'fechaCumpl',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'nroRegistro',
+        'tipoDoc',
+        'unidad',
+        'seccion',
+        'nroDoc',
+        'fecha',
+        'sintesis',
+        'seccionResp',
+        'destinatario',
+        'fechaReq',
+        'estadoCumpl',
+        'fechaCumpl',
+        'createdAt'
+      ]) &&
+      isValidString(data.nroRegistro, 1, 30) &&
+      isValidString(data.tipoDoc, 1, 40) &&
+      isValidString(data.unidad, 1, 80) &&
+      isValidString(data.seccion, 1, 80) &&
+      isValidString(data.nroDoc, 1, 40) &&
+      isValidString(data.fecha, 1, 20) &&
+      isValidString(data.sintesis, 1, 1200) &&
+      isValidString(data.seccionResp, 1, 40) &&
+      (!('destinatario' in data) || isValidString(data.destinatario, 0, 60)) &&
+      isValidString(data.fechaReq, 0, 20) &&
+      (!('estadoCumpl' in data) || isValidStatus(data.estadoCumpl)) &&
+      isValidString(data.fechaCumpl, 0, 30) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidStatusConsistency(data) {
+      return 'estadoCumpl' in data &&
+        isValidStatus(data.estadoCumpl) &&
+        (
+          (data.estadoCumpl == 'CUMPLIÓ' && isValidString(data.fechaCumpl, 1, 30)) ||
+          (data.estadoCumpl != 'CUMPLIÓ' && data.fechaCumpl == '')
+        );
+    }
+
+    function isComplianceUpdateAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['estadoCumpl', 'fechaCumpl']) &&
+        isValidStatusConsistency(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+    }
+
+    function isAdminRecordEditAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'nroRegistro',
+        'tipoDoc',
+        'unidad',
+        'seccion',
+        'nroDoc',
+        'fecha',
+        'sintesis',
+        'seccionResp',
+        'destinatario',
+        'fechaReq',
+        'estadoCumpl',
+        'fechaCumpl'
+      ]) &&
+      isValidStatusConsistency(incoming()) &&
+      incoming().createdAt == existing().createdAt;
+    }
+
+    function isValidAppUser(data) {
+      return data.keys().hasAll([
+        'username',
+        'passcodeHash',
+        'role',
+        'seccionAsignada',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'username',
+        'passcodeHash',
+        'role',
+        'seccionAsignada',
+        'createdAt'
+      ]) &&
+      isValidString(data.username, 2, 50) &&
+      isValidString(data.passcodeHash, 20, 200) &&
+      isValidRole(data.role) &&
+      isValidString(data.seccionAsignada, 0, 40) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll([
+        'encabezadoInstitucional',
+        'seccionesPlanaMayor',
+        'destinatarios',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'encabezadoInstitucional',
+        'seccionesPlanaMayor',
+        'destinatarios',
+        'updatedAt'
+      ]) &&
+      isValidString(data.encabezadoInstitucional, 0, 160) &&
+      data.seccionesPlanaMayor is list &&
+      data.seccionesPlanaMayor.size() <= 30 &&
+      (data.seccionesPlanaMayor.size() == 0 || isValidString(data.seccionesPlanaMayor[0], 1, 40)) &&
+      data.destinatarios is list &&
+      data.destinatarios.size() <= 60 &&
+      (data.destinatarios.size() == 0 || isValidString(data.destinatarios[0], 1, 60)) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidActionType(val) {
+      return val is string && val in ['CAMBIO_ESTADO', 'CAMBIO_CONTRASENA'];
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+        'actorUsername',
+        'actorRole',
+        'actorSeccion',
+        'actionType',
+        'targetRef',
+        'detail',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'actorUsername',
+        'actorRole',
+        'actorSeccion',
+        'actionType',
+        'targetRef',
+        'detail',
+        'createdAt'
+      ]) &&
+      isValidString(data.actorUsername, 2, 50) &&
+      isValidRole(data.actorRole) &&
+      isValidString(data.actorSeccion, 0, 40) &&
+      isValidActionType(data.actionType) &&
+      isValidString(data.targetRef, 1, 80) &&
+      isValidString(data.detail, 1, 300) &&
+      data.createdAt is timestamp;
+    }
+
+    match /requerimientos/{requerimientoId} {
+      allow get: if isValidId(requerimientoId);
+      allow list: if request.query.limit != null && request.query.limit <= 200;
+      allow create: if isValidId(requerimientoId) &&
+        isValidRequerimiento(incoming()) &&
+        incoming().createdAt == request.time &&
+        'destinatario' in incoming() &&
+        'estadoCumpl' in incoming();
+      allow update: if isValidId(requerimientoId) &&
+        isValidRequerimiento(incoming()) &&
+        (isComplianceUpdateAction() || isAdminRecordEditAction());
+      allow delete: if isValidId(requerimientoId);
+    }
+
+    match /app_users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if request.query.limit != null && request.query.limit <= 100;
+      allow create: if isValidId(userId) &&
+        isValidAppUser(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(userId) &&
+        isValidAppUser(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'username',
+          'passcodeHash',
+          'role',
+          'seccionAsignada'
+        ]) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(userId);
+    }
+
+    match /app_config/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if request.query.limit != null && request.query.limit <= 20;
+      allow create: if isValidId(configId) &&
+        isValidAppConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(configId) &&
+        isValidAppConfig(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'encabezadoInstitucional',
+          'seccionesPlanaMayor',
+          'destinatarios',
+          'updatedAt'
+        ]) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /activity_logs/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if request.query.limit != null && request.query.limit <= 300;
+      allow create: if isValidId(logId) &&
+        isValidActivityLog(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId);
+    }
+  }
+}

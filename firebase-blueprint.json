@@ -1,0 +1,263 @@
+{
+  "entities": {
+    "Requerimiento": {
+      "title": "Requerimiento",
+      "description": "Registro oficial de radiograma o documento militar en la matriz de requerimientos pendientes.",
+      "type": "object",
+      "properties": {
+        "nroRegistro": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Número correlativo de registro asignado al documento (ej. 425/26)."
+        },
+        "tipoDoc": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Tipo de documento militar (ej. RADIOGRAMA, OFICIO, DIRECTIVA, CIRCULAR)."
+        },
+        "unidad": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Unidad militar de origen."
+        },
+        "seccion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Sección de origen del documento."
+        },
+        "nroDoc": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Número o código de documento emitido (ej. 110/26, S/N)."
+        },
+        "fecha": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Fecha de emisión en formato DD-MMM-AAAA."
+        },
+        "sintesis": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1200,
+          "description": "Resumen ejecutivo claro y en mayúsculas de la disposición o requerimiento."
+        },
+        "seccionResp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Sección responsable de la Plana Mayor asignada para operativizar el requerimiento."
+        },
+        "destinatario": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60,
+          "description": "Grado y apellido del miembro de la Plana Mayor encargado (ej. CAP. CUEVAS)."
+        },
+        "fechaReq": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20,
+          "description": "Fecha límite de cumplimiento en formato DD-MMM-AAAA o cadena vacía si no especifica."
+        },
+        "estadoCumpl": {
+          "type": "string",
+          "enum": ["PENDIENTE", "CUMPLIÓ", "NO CUMPLIÓ"],
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Estado actual de cumplimiento en la Plana Mayor."
+        },
+        "fechaCumpl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 30,
+          "description": "Fecha de cumplimiento en formato DD-MMM-AAAA cuando estadoCumpl es CUMPLIÓ, o vacío/PENDIENTE."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca de tiempo de servidor para ordenar por llegada/registro."
+        }
+      },
+      "required": [
+        "nroRegistro",
+        "tipoDoc",
+        "unidad",
+        "seccion",
+        "nroDoc",
+        "fecha",
+        "sintesis",
+        "seccionResp",
+        "fechaReq",
+        "fechaCumpl",
+        "createdAt"
+      ]
+    },
+    "AppUser": {
+      "title": "AppUser",
+      "description": "Cuenta de acceso por rol (USUARIO o ADMINISTRADOR) vinculada opcionalmente a una sección de la Plana Mayor.",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 50,
+          "description": "Identificador único de acceso en mayúsculas."
+        },
+        "passcodeHash": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 200,
+          "description": "Hash criptográfico PBKDF2 con sal aleatoria de la clave de acceso."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["USUARIO", "ADMINISTRADOR"],
+          "minLength": 7,
+          "maxLength": 15,
+          "description": "Rol de acceso en el sistema."
+        },
+        "seccionAsignada": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "Sección de la Plana Mayor vinculada (opcional, vacío si no tiene vinculación fija)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación de la cuenta."
+        }
+      },
+      "required": [
+        "username",
+        "passcodeHash",
+        "role",
+        "seccionAsignada",
+        "createdAt"
+      ]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Configuración institucional de la Unidad: encabezado, secciones de Plana Mayor y destinatarios.",
+      "type": "object",
+      "properties": {
+        "encabezadoInstitucional": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Texto editable del encabezado institucional de la Unidad / Gran Unidad."
+        },
+        "seccionesPlanaMayor": {
+          "type": "array",
+          "description": "Lista de secciones activas de la Plana Mayor (máximo 30)."
+        },
+        "destinatarios": {
+          "type": "array",
+          "description": "Lista de destinatarios o responsables de la Plana Mayor (máximo 60)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última actualización de la configuración institucional."
+        }
+      },
+      "required": [
+        "encabezadoInstitucional",
+        "seccionesPlanaMayor",
+        "destinatarios",
+        "updatedAt"
+      ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Registro inmutable de cambios realizados por usuarios (estado de cumplimiento y contraseña).",
+      "type": "object",
+      "properties": {
+        "actorUsername": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 50,
+          "description": "Identificador del usuario que realizó el cambio."
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["USUARIO", "ADMINISTRADOR"],
+          "minLength": 7,
+          "maxLength": 15,
+          "description": "Rol de la cuenta que ejecutó la acción."
+        },
+        "actorSeccion": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "Sección de la Plana Mayor vinculada al usuario."
+        },
+        "actionType": {
+          "type": "string",
+          "enum": ["CAMBIO_ESTADO", "CAMBIO_CONTRASENA"],
+          "minLength": 3,
+          "maxLength": 40,
+          "description": "Tipo de modificación realizada."
+        },
+        "targetRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Referencia del registro o cuenta modificada."
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Descripción resumida del cambio efectuado."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha y hora del servidor en que se registró el cambio."
+        }
+      },
+      "required": [
+        "actorUsername",
+        "actorRole",
+        "actorSeccion",
+        "actionType",
+        "targetRef",
+        "detail",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/requerimientos/{requerimientoId}": {
+      "schema": {
+        "$ref": "#/entities/Requerimiento"
+      },
+      "description": "Matriz en tiempo real de requerimientos y radiogramas pendientes de la Unidad."
+    },
+    "/app_users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AppUser"
+      },
+      "description": "Cuentas de acceso por rol para USUARIO y ADMINISTRADOR."
+    },
+    "/app_config/{configId}": {
+      "schema": {
+        "$ref": "#/entities/AppConfig"
+      },
+      "description": "Configuración institucional sincronizada en tiempo real (documento principal 'main')."
+    },
+    "/activity_logs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/ActivityLog"
+      },
+      "description": "Bitácora de cambios realizados por usuarios visible para el Administrador."
+    }
+  }
+}
