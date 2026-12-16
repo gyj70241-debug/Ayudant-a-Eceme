@@ -45,7 +45,27 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <pre className="mt-4 p-3 input-relief text-xs font-mono uppercase text-[#92400E] overflow-x-auto whitespace-pre-wrap break-words">
               {this.state.errorMessage}
             </pre>
-            <div className="mt-5 flex justify-end">
+            <div className="mt-5 flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    if ('serviceWorker' in navigator) {
+                      const regs = await navigator.serviceWorker.getRegistrations();
+                      await Promise.all(regs.map((r) => r.unregister()));
+                    }
+                    if ('caches' in window) {
+                      const keys = await caches.keys();
+                      await Promise.all(keys.map((k) => caches.delete(k)));
+                    }
+                  } finally {
+                    window.location.reload();
+                  }
+                }}
+                className="btn-relief-slate px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition-all cursor-pointer active:translate-y-0.5"
+              >
+                ACTUALIZAR Y LIMPIAR CACHÉ
+              </button>
               <button
                 type="button"
                 onClick={() => window.location.reload()}

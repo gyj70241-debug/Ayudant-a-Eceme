@@ -121,7 +121,7 @@ export function UserPasswordModal({
           detail: 'EL USUARIO ACTUALIZÓ SU CONTRASEÑA DE ACCESO AL SISTEMA.',
         });
       } catch (logError) {
-        handleFirestoreError(logError, OperationType.CREATE, 'activity_logs');
+        console.warn('No se pudo registrar el historial de cambio de contraseña:', logError);
       }
 
       onPasswordUpdated({

@@ -384,12 +384,23 @@ async function buildFileInputParts(
 }
 
 function parseJsonResponseText(raw: string): { items?: Array<Record<string, unknown>> } {
-  const trimmed = raw.trim();
-  const withoutFences = trimmed
+  const withoutFences = raw
+    .trim()
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
-  return JSON.parse(withoutFences) as { items?: Array<Record<string, unknown>> };
+  try {
+    return JSON.parse(withoutFences) as { items?: Array<Record<string, unknown>> };
+  } catch {
+    const firstBrace = withoutFences.indexOf('{');
+    const lastBrace = withoutFences.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(withoutFences.slice(firstBrace, lastBrace + 1)) as {
+        items?: Array<Record<string, unknown>>;
+      };
+    }
+    throw new Error('La respuesta de la IA no tiene formato JSON válido.');
+  }
 }
 
 export async function classifyDocumentPayload(
@@ -572,8 +583,8 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
       thinkingLevel: 'low' | 'minimal';
       timeoutMs: number;
     }> = [
-      { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 40000 },
-      { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 45000 },
+      { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 26000 },
+      { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 28000 },
     ];
 
     let responseText: string | undefined;
@@ -581,6 +592,7 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
 
     for (let attempt = 0; attempt < modelAttempts.length; attempt++) {
       const { model, thinkingLevel, timeoutMs } = modelAttempts[attempt];
+      let timerId: ReturnType<typeof setTimeout> | undefined;
       try {
         const interaction = await Promise.race([
           ai.interactions.create({
@@ -597,9 +609,12 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
               schema: classificationSchema,
             },
           }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error(`TIMEOUT_${timeoutMs}MS`)), timeoutMs),
-          ),
+          new Promise<never>((_, reject) => {
+            timerId = setTimeout(
+              () => reject(new Error(`TIMEOUT_${timeoutMs}MS`)),
+              timeoutMs,
+            );
+          }),
         ]);
         responseText = interaction.output_text;
         lastError = undefined;
@@ -609,15 +624,26 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
         const errMsg = err instanceof Error ? err.message : String(err);
         const isRecoverable =
           errMsg.includes('TIMEOUT_') ||
+          errMsg.includes('500') ||
+          errMsg.includes('502') ||
           errMsg.includes('503') ||
+          errMsg.includes('504') ||
+          errMsg.includes('INTERNAL') ||
           errMsg.includes('UNAVAILABLE') ||
+          errMsg.includes('DEADLINE_EXCEEDED') ||
           errMsg.includes('429') ||
           errMsg.includes('RESOURCE_EXHAUSTED') ||
           errMsg.includes('404') ||
-          errMsg.includes('NOT_FOUND');
+          errMsg.includes('NOT_FOUND') ||
+          errMsg.includes('400') ||
+          errMsg.includes('INVALID_ARGUMENT');
 
         if (!isRecoverable || attempt === modelAttempts.length - 1) {
           throw err;
+        }
+      } finally {
+        if (timerId !== undefined) {
+          clearTimeout(timerId);
         }
       }
     }

@@ -144,7 +144,7 @@ export function RequirementsMatrix({
             } · ${row.tipoDoc} ${row.nroDoc}`,
           });
         } catch (logError) {
-          handleFirestoreError(logError, OperationType.CREATE, 'activity_logs');
+          console.warn('No se pudo registrar el historial de actividad:', logError);
         }
       }
     } catch (error) {

@@ -40,6 +40,16 @@ function escapeCsvCell(value: string): string {
   return `"${escaped}"`;
 }
 
+function isTransientFirestoreError(error: unknown): boolean {
+  const code = (error as { code?: string })?.code ?? '';
+  return (
+    code === 'unavailable' ||
+    code === 'failed-precondition' ||
+    code === 'deadline-exceeded' ||
+    code === 'cancelled'
+  );
+}
+
 function RequerimientosApp() {
   const [currentUser, setCurrentUser] = useState<AppUserRecord | null>(null);
   const [appUsers, setAppUsers] = useState<AppUserRecord[]>([]);
@@ -93,8 +103,7 @@ function RequerimientosApp() {
       },
       (error) => {
         setIsLoadingUsers(false);
-        const code = (error as { code?: string })?.code ?? '';
-        if (code === 'unavailable' || code === 'failed-precondition') {
+        if (isTransientFirestoreError(error)) {
           console.warn('Conexión temporalmente restringida con Firestore (app_users):', error);
           return;
         }
@@ -143,8 +152,7 @@ function RequerimientosApp() {
         });
       },
       (error) => {
-        const code = (error as { code?: string })?.code ?? '';
-        if (code === 'unavailable' || code === 'failed-precondition') {
+        if (isTransientFirestoreError(error)) {
           console.warn('Conexión temporalmente restringida con Firestore (app_config/main):', error);
           return;
         }
@@ -214,6 +222,10 @@ function RequerimientosApp() {
       },
       (error) => {
         setIsLoading(false);
+        if (isTransientFirestoreError(error)) {
+          console.warn('Conexión temporalmente restringida con Firestore (requerimientos):', error);
+          return;
+        }
         try {
           handleFirestoreError(error, OperationType.LIST, collectionPath);
         } catch (wrappedError) {
@@ -272,6 +284,10 @@ function RequerimientosApp() {
         setActivityLogs(nextLogs);
       },
       (error) => {
+        if (isTransientFirestoreError(error)) {
+          console.warn('Conexión temporalmente restringida con Firestore (activity_logs):', error);
+          return;
+        }
         try {
           handleFirestoreError(error, OperationType.LIST, 'activity_logs');
         } catch (wrappedError) {

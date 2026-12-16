@@ -36,7 +36,8 @@ interface ReceptionModuleProps {
 
 const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
 const MAX_FILES_QUEUE = 10;
-const MAX_BATCH_RAW_BYTES = 2.6 * 1024 * 1024; // Keeps JSON base64 payload comfortably under Vercel's 4.5 MB cap
+const MAX_BATCH_RAW_BYTES = 2.4 * 1024 * 1024; // Keeps JSON base64 payload safely under Vercel's 4.5 MB cap
+const TARGET_MAX_IMAGE_BYTES = 1.9 * 1024 * 1024;
 
 interface EncodedFilePayload {
   name: string;
@@ -91,6 +92,53 @@ function validateUploadedFile(file: File): { valid: boolean; error?: string } {
   return { valid: true };
 }
 
+function loadImageElement(file: File): Promise<{
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  cleanup: () => void;
+}> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      resolve({
+        source: img,
+        width: img.naturalWidth || img.width,
+        height: img.naturalHeight || img.height,
+        cleanup: () => URL.revokeObjectURL(objectUrl),
+      });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('No se pudo decodificar la imagen en el navegador.'));
+    };
+    img.src = objectUrl;
+  });
+}
+
+async function decodeImageForCanvas(file: File): Promise<{
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  cleanup: () => void;
+}> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        cleanup: () => bitmap.close(),
+      };
+    } catch {
+      // Fallback to HTMLImageElement for Safari/iOS/older WebViews
+    }
+  }
+  return loadImageElement(file);
+}
+
 async function optimizeImageForUpload(file: File): Promise<File> {
   if (!isImageFile(file)) {
     return file;
@@ -98,47 +146,62 @@ async function optimizeImageForUpload(file: File): Promise<File> {
 
   const lowerName = file.name.toLowerCase();
   const needsConversion =
-    file.size > 450 * 1024 ||
+    file.size > 400 * 1024 ||
     lowerName.endsWith('.bmp') ||
-    lowerName.endsWith('.png') && file.size > 300 * 1024;
+    (lowerName.endsWith('.png') && file.size > 250 * 1024);
 
   if (!needsConversion) {
     return file;
   }
 
+  let decoded: Awaited<ReturnType<typeof decodeImageForCanvas>> | null = null;
   try {
-    const bitmap = await createImageBitmap(file);
-    const maxDim = 1400;
-    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-    const targetWidth = Math.max(1, Math.round(bitmap.width * scale));
-    const targetHeight = Math.max(1, Math.round(bitmap.height * scale));
+    decoded = await decodeImageForCanvas(file);
+    const passes: Array<{ maxDim: number; quality: number }> = [
+      { maxDim: 1400, quality: 0.8 },
+      { maxDim: 1150, quality: 0.68 },
+      { maxDim: 960, quality: 0.56 },
+    ];
 
-    const canvas = document.createElement('canvas');
-    canvas.width = targetWidth;
-    canvas.height = targetHeight;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      bitmap.close();
-      return file;
+    let bestBlob: Blob | null = null;
+
+    for (const pass of passes) {
+      const scale = Math.min(1, pass.maxDim / Math.max(decoded.width, decoded.height));
+      const targetWidth = Math.max(1, Math.round(decoded.width * scale));
+      const targetHeight = Math.max(1, Math.round(decoded.height * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) break;
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, targetWidth, targetHeight);
+      ctx.drawImage(decoded.source, 0, 0, targetWidth, targetHeight);
+
+      const blob = await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob((result) => resolve(result), 'image/jpeg', pass.quality);
+      });
+
+      if (blob) {
+        bestBlob = blob;
+        if (blob.size <= TARGET_MAX_IMAGE_BYTES) {
+          break;
+        }
+      }
     }
 
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, targetWidth, targetHeight);
-    ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight);
-    bitmap.close();
-
-    const blob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((result) => resolve(result), 'image/jpeg', 0.8);
-    });
-
-    if (!blob || blob.size >= file.size) {
+    if (!bestBlob || bestBlob.size >= file.size) {
       return file;
     }
 
     const baseName = file.name.replace(/\.[^.]+$/, '') || 'documento';
-    return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+    return new File([bestBlob], `${baseName}.jpg`, { type: 'image/jpeg' });
   } catch {
     return file;
+  } finally {
+    decoded?.cleanup();
   }
 }
 
@@ -290,8 +353,31 @@ async function postClassifyWithRetry(payload: {
       }
 
       if (isNetworkFailure) {
+        let healthReachable = false;
+        const probeController = new AbortController();
+        const probeTimer = window.setTimeout(() => probeController.abort(), 5000);
+        try {
+          const probe = await fetch('/api/health', {
+            method: 'GET',
+            cache: 'no-store',
+            credentials: 'same-origin',
+            signal: probeController.signal,
+          });
+          healthReachable = probe.ok;
+        } catch {
+          healthReachable = false;
+        } finally {
+          window.clearTimeout(probeTimer);
+        }
+
+        if (healthReachable) {
+          throw new Error(
+            'El servidor está activo, pero el envío del archivo fue interrumpido (tamaño elevado o red inestable). Reduce el tamaño del archivo o presiona ACTUALIZAR APP e intenta nuevamente.',
+          );
+        }
+
         throw new Error(
-          'No se pudo conectar con el servidor de IA. Verifica tu conexión a internet o recarga la aplicación para aplicar la última actualización.',
+          'No se pudo conectar con el servidor de IA (puede estar bloqueado por antivirus como Avast/AVG, firewall o caché desactualizada). Agrega el enlace a excepciones del antivirus o presiona ACTUALIZAR APP.',
         );
       }
 

@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
-import { Eye, EyeOff, ShieldCheck, User } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, LogIn, ShieldCheck, User } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { hashPasscode, verifyPasscode } from '../lib/passcode';
 import {
@@ -113,6 +113,7 @@ export function LoginScreen({
   const hasAnyAdmin = adminUsers.length > 0;
   const isFirstAccessMode = !isLoadingUsers && !hasAnyAdmin;
 
+  const [showAccessPanel, setShowAccessPanel] = useState(false);
   const [selectedRole, setSelectedRole] = useState<AppUserRole>('ADMINISTRADOR');
   const [username, setUsername] = useState('ADMIN');
   const [passcode, setPasscode] = useState('');
@@ -357,15 +358,56 @@ export function LoginScreen({
 
               <div className="relative z-10 space-y-4">
                 <div className="space-y-3">
-                  <h2 className="font-display text-xl sm:text-2xl font-extrabold uppercase tracking-[0.08em] login-hud-subtitle-metallic text-center">
-                    CONTROL DE ACCESO AL SISTEMA
-                  </h2>
+                  <div className="relative flex items-center justify-center">
+                    {showAccessPanel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAccessPanel(false);
+                          setErrorMessage(null);
+                        }}
+                        className="absolute left-0 inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-extrabold uppercase tracking-wider text-[#cbd5e1] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                        aria-label="Volver a la portada"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                        VOLVER
+                      </button>
+                    )}
+                    <h2 className="font-display text-xl sm:text-2xl font-extrabold uppercase tracking-[0.08em] login-hud-subtitle-metallic text-center">
+                      {showAccessPanel
+                        ? 'SELECCIÓN DE PERFIL'
+                        : 'SISTEMA DE SEGUIMIENTO DOCUMENTAL'}
+                    </h2>
+                  </div>
                   <div className="login-hud-divider" />
                 </div>
 
-                {isLoadingUsers ? (
+                {!showAccessPanel ? (
+                  <div className="space-y-4 py-2">
+                    <p className="text-center text-xs sm:text-[13px] font-bold uppercase tracking-wide text-[#e2e8f0] leading-relaxed">
+                      PLATAFORMA INSTITUCIONAL PARA RECEPCIÓN DE RADIOGRAMAS Y OFICIOS,
+                      CLASIFICACIÓN ASISTIDA POR IA Y CONTROL DE CUMPLIMIENTO EN TIEMPO REAL
+                      DE LA PLANA MAYOR.
+                    </p>
+
+                    <div className="grid grid-cols-3 gap-2 text-center border-y border-white/10 py-3 text-[11px] font-extrabold uppercase tracking-wider text-[#cbd5e1]">
+                      <div>RECEPCIÓN MULTIFORMATO</div>
+                      <div>SEGUIMIENTO EN VIVO</div>
+                      <div>PARTE DIARIO</div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowAccessPanel(true)}
+                      className="login-hud-submit w-full py-3 rounded-[5px] font-display text-base font-extrabold uppercase tracking-[0.08em] inline-flex items-center justify-center gap-2 transition-all cursor-pointer active:translate-y-0.5"
+                    >
+                      <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      INGRESAR AL SISTEMA
+                    </button>
+                  </div>
+                ) : isLoadingUsers ? (
                   <p className="py-8 text-center text-xs font-extrabold uppercase tracking-widest text-[#bae6fd]">
-                    VERIFICANDO ACCESO AL SISTEMA...
+                    VERIFICANDO CONEXIÓN CON EL SISTEMA...
                   </p>
                 ) : (
                   <form onSubmit={handleSubmit} className="space-y-4">
