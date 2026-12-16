@@ -47,7 +47,7 @@ export interface ClassifiedDocumentItem {
 
 export type ClassifyDocumentResult =
   | { status: 200; body: { items: ClassifiedDocumentItem[] } }
-  | { status: 400 | 422 | 500 | 502; body: { error: string } };
+  | { status: 400 | 403 | 422 | 429 | 500 | 502; body: { error: string } };
 
 type InteractionInputPart =
   | { type: 'text'; text: string }
@@ -581,11 +581,11 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
 
     const modelAttempts: Array<{
       model: string;
-      thinkingLevel: 'low' | 'minimal';
+      thinkingLevel?: 'low' | 'minimal';
       timeoutMs: number;
     }> = [
-      { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 26000 },
-      { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 28000 },
+      { model: 'gemini-3.5-flash-lite', timeoutMs: 32000 },
+      { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 22000 },
     ];
 
     let responseText: string | undefined;
@@ -601,14 +601,19 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
             input: inputParts,
             system_instruction: systemInstruction,
             store: false,
-            generation_config: {
-              thinking_level: thinkingLevel,
-            },
+            stream: false,
             response_format: {
               type: 'text',
               mime_type: 'application/json',
               schema: classificationSchema,
             },
+            ...(thinkingLevel
+              ? {
+                  generation_config: {
+                    thinking_level: thinkingLevel,
+                  },
+                }
+              : {}),
           }),
           new Promise<never>((_, reject) => {
             timerId = setTimeout(
@@ -697,7 +702,7 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
 
     if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED|403/i.test(rawMsg)) {
       return {
-        status: 502,
+        status: 403,
         body: {
           error:
             'La clave GEMINI_API_KEY configurada no es válida o no tiene permisos. Verifica el valor en las variables de entorno y vuelve a desplegar.',
@@ -707,7 +712,7 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
 
     if (/RESOURCE_EXHAUSTED|429|quota/i.test(rawMsg)) {
       return {
-        status: 502,
+        status: 429,
         body: {
           error:
             'Se alcanzó el límite temporal de solicitudes de la clave GEMINI_API_KEY. Espera unos segundos e intenta nuevamente.',

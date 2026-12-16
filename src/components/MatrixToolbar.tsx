@@ -1,6 +1,6 @@
 import { Download, Eye, Lock, Printer } from 'lucide-react';
 
-export type StatusFilter = 'TODOS' | 'PENDIENTE' | 'CUMPLIDOS';
+export type StatusFilter = 'TODOS' | 'PENDIENTE' | 'CUMPLIDOS' | 'NO CUMPLIÓ';
 
 interface MatrixToolbarProps {
   availableSections: string[];
@@ -99,7 +99,7 @@ export function MatrixToolbar({
           >
             ESTADO:
           </span>
-          {(['TODOS', 'PENDIENTE', 'CUMPLIDOS'] as const).map((status) => (
+          {(['TODOS', 'PENDIENTE', 'CUMPLIDOS', 'NO CUMPLIÓ'] as const).map((status) => (
             <button
               key={status}
               type="button"
@@ -108,7 +108,9 @@ export function MatrixToolbar({
                 statusFilter === status
                   ? status === 'PENDIENTE'
                     ? 'btn-relief-amber text-relief-dark'
-                    : 'btn-relief-lime text-relief-dark'
+                    : status === 'NO CUMPLIÓ'
+                      ? 'bg-[#E11D48] text-white border border-[#9F1239] shadow-sm'
+                      : 'btn-relief-lime text-relief-dark'
                   : isPrintPreview
                     ? 'bg-white text-[#111827] border border-[#6B7280]'
                     : 'btn-relief-slate text-[#0F172A] text-relief-light'

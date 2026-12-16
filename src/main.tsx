@@ -6,8 +6,9 @@ import './index.css';
 let hasReloadedForUpdate = false;
 
 if ('serviceWorker' in navigator) {
+  const hadInitialController = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (hasReloadedForUpdate) return;
+    if (!hadInitialController || hasReloadedForUpdate) return;
     hasReloadedForUpdate = true;
     window.location.reload();
   });

@@ -15,6 +15,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface LoginScreenProps {
   users: AppUserRecord[];
   isLoadingUsers: boolean;
+  usersSyncError?: string | null;
   appConfig: AppConfigData;
   onLoginSuccess: (user: AppUserRecord) => void;
 }
@@ -105,13 +106,14 @@ function TacticalWatermarkCrest() {
 export function LoginScreen({
   users,
   isLoadingUsers,
+  usersSyncError = null,
   appConfig,
   onLoginSuccess,
 }: LoginScreenProps) {
   const adminUsers = users.filter((u) => u.role === 'ADMINISTRADOR');
   const defaultAdmin = adminUsers[0] ?? null;
   const hasAnyAdmin = adminUsers.length > 0;
-  const isFirstAccessMode = !isLoadingUsers && !hasAnyAdmin;
+  const isFirstAccessMode = !isLoadingUsers && !usersSyncError && !hasAnyAdmin;
 
   const [showAccessPanel, setShowAccessPanel] = useState(false);
   const [selectedRole, setSelectedRole] = useState<AppUserRole>('ADMINISTRADOR');
@@ -409,6 +411,22 @@ export function LoginScreen({
                   <p className="py-8 text-center text-xs font-extrabold uppercase tracking-widest text-[#bae6fd]">
                     VERIFICANDO CONEXIÓN CON EL SISTEMA...
                   </p>
+                ) : usersSyncError && users.length === 0 ? (
+                  <div className="space-y-4 py-3">
+                    <div
+                      role="alert"
+                      className="rounded-[5px] border border-[#f87171] bg-[#450a0a]/90 px-3.5 py-3 text-xs font-extrabold uppercase tracking-wide text-[#fecaca] text-center leading-relaxed"
+                    >
+                      {usersSyncError}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => window.location.reload()}
+                      className="login-hud-submit w-full py-2.5 rounded-[5px] font-display text-sm font-extrabold uppercase tracking-[0.08em] transition-all cursor-pointer active:translate-y-0.5"
+                    >
+                      REINTENTAR CONEXIÓN
+                    </button>
+                  </div>
                 ) : (
                   <form onSubmit={handleSubmit} className="space-y-4">
                     {/* Selector de Rol */}

@@ -624,6 +624,11 @@ export function ReceptionModule({
       const encodedFiles: EncodedFilePayload[] = [];
       for (let i = 0; i < selectedFiles.length; i++) {
         const preparedFile = await optimizeImageForUpload(selectedFiles[i]);
+        if (preparedFile.size > 3.1 * 1024 * 1024) {
+          throw new Error(
+            `El archivo "${preparedFile.name}" (${formatFileSize(preparedFile.size)}) supera el límite de 3 MB por solicitud en Vercel. Divide el documento o adjunta capturas/páginas más livianas.`,
+          );
+        }
         const dataBase64 = await fileToBase64(preparedFile);
         encodedFiles.push({
           name: preparedFile.name,
@@ -743,6 +748,13 @@ export function ReceptionModule({
           ...item,
           estadoCumpl: 'PENDIENTE' as const,
           fechaCumpl: '',
+        };
+      }
+      if (upperFecha === 'CUMPLIÓ' || upperFecha === 'CUMPLIO') {
+        return {
+          ...item,
+          estadoCumpl: 'CUMPLIÓ' as const,
+          fechaCumpl: formatCurrentMilitaryDate(),
         };
       }
       return {

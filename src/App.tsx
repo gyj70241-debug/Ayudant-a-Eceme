@@ -50,10 +50,69 @@ function isTransientFirestoreError(error: unknown): boolean {
   );
 }
 
+const SESSION_STORAGE_KEY = 'rrp_active_session_v1';
+
+interface StoredSessionUser {
+  id: string;
+  username: string;
+  role: AppUserRole;
+  seccionAsignada: string;
+  createdAtMs: number;
+}
+
+function loadStoredSession(): AppUserRecord | null {
+  try {
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSessionUser>;
+    if (!parsed || typeof parsed.id !== 'string' || typeof parsed.username !== 'string') {
+      return null;
+    }
+    const role: AppUserRole =
+      parsed.role === 'ADMINISTRADOR' ? 'ADMINISTRADOR' : 'USUARIO';
+    return {
+      id: parsed.id,
+      username: parsed.username.toUpperCase(),
+      passcodeHash: '',
+      role,
+      seccionAsignada:
+        typeof parsed.seccionAsignada === 'string'
+          ? parsed.seccionAsignada.toUpperCase()
+          : '',
+      createdAtMs: typeof parsed.createdAtMs === 'number' ? parsed.createdAtMs : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredSession(user: AppUserRecord | null): void {
+  try {
+    if (!user) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return;
+    }
+    const payload: StoredSessionUser = {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      seccionAsignada: user.seccionAsignada,
+      createdAtMs: user.createdAtMs,
+    };
+    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota/private-mode errors
+  }
+}
+
 function RequerimientosApp() {
-  const [currentUser, setCurrentUser] = useState<AppUserRecord | null>(null);
+  const [currentUser, setCurrentUser] = useState<AppUserRecord | null>(() =>
+    loadStoredSession(),
+  );
   const [appUsers, setAppUsers] = useState<AppUserRecord[]>([]);
   const [isLoadingUsers, setIsLoadingUsers] = useState(true);
+  const [hasLoadedUsersOnce, setHasLoadedUsersOnce] = useState(false);
+  const [usersSyncError, setUsersSyncError] = useState<string | null>(null);
   const [appConfig, setAppConfig] = useState<AppConfigData>(DEFAULT_APP_CONFIG);
 
   const [records, setRecords] = useState<RequerimientoRecord[]>([]);
@@ -100,11 +159,16 @@ function RequerimientosApp() {
 
         setAppUsers(nextUsers);
         setIsLoadingUsers(false);
+        setHasLoadedUsersOnce(true);
+        setUsersSyncError(null);
       },
       (error) => {
         setIsLoadingUsers(false);
         if (isTransientFirestoreError(error)) {
           console.warn('Conexión temporalmente restringida con Firestore (app_users):', error);
+          setUsersSyncError(
+            'NO SE PUDO SINCRONIZAR LA LISTA DE USUARIOS CON LA BASE DE DATOS. VERIFIQUE SU CONEXIÓN A INTERNET E INTENTE NUEVAMENTE.',
+          );
           return;
         }
         try {
@@ -121,6 +185,26 @@ function RequerimientosApp() {
 
     return unsubscribe;
   }, []);
+
+  // Reconcilia la sesión restaurada con los datos autoritativos de Firestore
+  useEffect(() => {
+    if (!hasLoadedUsersOnce || !currentUser) return;
+    const matched = appUsers.find((u) => u.id === currentUser.id);
+    if (!matched) {
+      saveStoredSession(null);
+      setCurrentUser(null);
+      return;
+    }
+    if (
+      matched.username !== currentUser.username ||
+      matched.role !== currentUser.role ||
+      matched.seccionAsignada !== currentUser.seccionAsignada ||
+      matched.passcodeHash !== currentUser.passcodeHash
+    ) {
+      setCurrentUser(matched);
+      saveStoredSession(matched);
+    }
+  }, [hasLoadedUsersOnce, appUsers, currentUser]);
 
   // Sincronización en tiempo real de configuración institucional (app_config/main)
   useEffect(() => {
@@ -332,16 +416,18 @@ function RequerimientosApp() {
         isCircularDocument(row.tipoDoc);
 
       const status = resolveComplianceState(row);
-      const isPendiente = status === 'PENDIENTE';
       const matchesStatus =
         statusFilter === 'TODOS' ||
-        (statusFilter === 'PENDIENTE' ? isPendiente : !isPendiente);
+        (statusFilter === 'PENDIENTE' && status === 'PENDIENTE') ||
+        (statusFilter === 'CUMPLIDOS' && status === 'CUMPLIÓ') ||
+        (statusFilter === 'NO CUMPLIÓ' && status === 'NO CUMPLIÓ');
 
       return matchesSection && matchesStatus;
     });
   }, [records, effectiveSectionFilter, statusFilter]);
 
   const handleLoginSuccess = (user: AppUserRecord) => {
+    saveStoredSession(user);
     setCurrentUser(user);
     setStatusFilter('TODOS');
     setIsPrintPreview(false);
@@ -355,6 +441,7 @@ function RequerimientosApp() {
   };
 
   const handleLogout = () => {
+    saveStoredSession(null);
     setCurrentUser(null);
     setIsAdminPanelOpen(false);
     setIsUserPasswordOpen(false);
@@ -368,6 +455,7 @@ function RequerimientosApp() {
       <LoginScreen
         users={appUsers}
         isLoadingUsers={isLoadingUsers}
+        usersSyncError={usersSyncError}
         appConfig={appConfig}
         onLoginSuccess={handleLoginSuccess}
       />
@@ -604,7 +692,10 @@ function RequerimientosApp() {
           isOpen={isAdminPanelOpen}
           onClose={() => setIsAdminPanelOpen(false)}
           currentUser={currentUser}
-          onCurrentUserUpdated={(updatedUser) => setCurrentUser(updatedUser)}
+          onCurrentUserUpdated={(updatedUser) => {
+            saveStoredSession(updatedUser);
+            setCurrentUser(updatedUser);
+          }}
           users={appUsers}
           appConfig={appConfig}
           records={records}
@@ -615,7 +706,10 @@ function RequerimientosApp() {
           isOpen={isUserPasswordOpen}
           onClose={() => setIsUserPasswordOpen(false)}
           currentUser={currentUser}
-          onPasswordUpdated={(updatedUser) => setCurrentUser(updatedUser)}
+          onPasswordUpdated={(updatedUser) => {
+            saveStoredSession(updatedUser);
+            setCurrentUser(updatedUser);
+          }}
         />
       )}
     </div>

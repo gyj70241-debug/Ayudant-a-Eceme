@@ -595,11 +595,11 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
 
     const modelAttempts: Array<{
       model: string;
-      thinkingLevel: 'low' | 'minimal';
+      thinkingLevel?: 'low' | 'minimal';
       timeoutMs: number;
     }> = [
-      { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 26000 },
-      { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 28000 },
+      { model: 'gemini-3.5-flash-lite', timeoutMs: 32000 },
+      { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 22000 },
     ];
 
     let responseText: string | undefined;
@@ -615,14 +615,19 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
             input: inputParts,
             system_instruction: systemInstruction,
             store: false,
-            generation_config: {
-              thinking_level: thinkingLevel,
-            },
+            stream: false,
             response_format: {
               type: 'text',
               mime_type: 'application/json',
               schema: classificationSchema,
             },
+            ...(thinkingLevel
+              ? {
+                  generation_config: {
+                    thinking_level: thinkingLevel,
+                  },
+                }
+              : {}),
           }),
           new Promise<never>((_, reject) => {
             timerId = setTimeout(
