@@ -250,6 +250,13 @@ async function postClassifyWithRetry(payload: {
   currentDate: string;
   files: Array<{ name: string; mimeType: string; dataBase64: string }>;
 }): Promise<Array<Partial<RequerimientoFormData>>> {
+  const serializedBody = JSON.stringify(payload);
+  if (serializedBody.length > 4.25 * 1024 * 1024) {
+    throw new Error(
+      'El archivo adjunto supera el límite de envío de 3 MB de Vercel (4.5 MB codificado). Si es un PDF pesado, divídelo o sube fotos/capturas de sus páginas.',
+    );
+  }
+
   const maxAttempts = 2;
   let lastError: Error | null = null;
 
@@ -267,7 +274,7 @@ async function postClassifyWithRetry(payload: {
         credentials: 'same-origin',
         cache: 'no-store',
         signal: controller.signal,
-        body: JSON.stringify(payload),
+        body: serializedBody,
       });
 
       if (response.type === 'opaqueredirect' || response.redirected) {
@@ -354,6 +361,7 @@ async function postClassifyWithRetry(payload: {
 
       if (isNetworkFailure) {
         let healthReachable = false;
+        let aiConfigured: boolean | null = null;
         const probeController = new AbortController();
         const probeTimer = window.setTimeout(() => probeController.abort(), 5000);
         try {
@@ -364,10 +372,24 @@ async function postClassifyWithRetry(payload: {
             signal: probeController.signal,
           });
           healthReachable = probe.ok;
+          if (probe.ok) {
+            const probeJson = (await probe.json().catch(() => null)) as {
+              aiConfigured?: boolean;
+            } | null;
+            if (typeof probeJson?.aiConfigured === 'boolean') {
+              aiConfigured = probeJson.aiConfigured;
+            }
+          }
         } catch {
           healthReachable = false;
         } finally {
           window.clearTimeout(probeTimer);
+        }
+
+        if (healthReachable && aiConfigured === false) {
+          throw new Error(
+            'El servidor en Vercel está activo, pero falta configurar GEMINI_API_KEY para Production en Vercel (Settings → Environment Variables) y hacer Redeploy.',
+          );
         }
 
         if (healthReachable) {

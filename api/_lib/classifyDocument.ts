@@ -407,13 +407,14 @@ export async function classifyDocumentPayload(
   input: ClassifyDocumentInput,
 ): Promise<ClassifyDocumentResult> {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const rawKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
+    const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
     if (!apiKey) {
       return {
         status: 500,
         body: {
           error:
-            'No se encontró la clave GEMINI_API_KEY en el servidor. Configura GEMINI_API_KEY en las variables de entorno.',
+            'No se encontró GEMINI_API_KEY en el servidor. Configura GEMINI_API_KEY para Production en Vercel (Settings → Environment Variables) y realiza un Redeploy.',
         },
       };
     }
@@ -689,14 +690,35 @@ Reglas estrictas para CADA elemento en "items" (RESPONDE SIEMPRE EN MAYÚSCULAS)
     };
   } catch (error) {
     console.error('Error clasificando documento con Gemini:', error);
-    const message =
+    const rawMsg =
       error instanceof Error
         ? error.message
         : 'Error inesperado al procesar el documento con Gemini.';
+
+    if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED|403/i.test(rawMsg)) {
+      return {
+        status: 502,
+        body: {
+          error:
+            'La clave GEMINI_API_KEY configurada no es válida o no tiene permisos. Verifica el valor en las variables de entorno y vuelve a desplegar.',
+        },
+      };
+    }
+
+    if (/RESOURCE_EXHAUSTED|429|quota/i.test(rawMsg)) {
+      return {
+        status: 502,
+        body: {
+          error:
+            'Se alcanzó el límite temporal de solicitudes de la clave GEMINI_API_KEY. Espera unos segundos e intenta nuevamente.',
+        },
+      };
+    }
+
     return {
       status: 502,
       body: {
-        error: `No se pudo procesar el documento con IA: ${message}`,
+        error: `No se pudo procesar el documento con IA: ${rawMsg}`,
       },
     };
   }

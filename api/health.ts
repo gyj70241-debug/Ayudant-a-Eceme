@@ -15,8 +15,11 @@ export default function handler(req: IncomingMessage, res: ServerResponse) {
     return;
   }
 
+  const rawKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
+  const aiConfigured = Boolean(rawKey.trim().replace(/^["']|["']$/g, ''));
+
   res.statusCode = 200;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
-  res.end(JSON.stringify({ ok: true, status: 'online' }));
+  res.end(JSON.stringify({ ok: true, status: 'online', aiConfigured }));
 }
