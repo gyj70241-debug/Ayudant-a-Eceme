@@ -15,7 +15,13 @@ export default function handler(req: IncomingMessage, res: ServerResponse) {
     return;
   }
 
-  const rawKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
+  const rawKey =
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+    process.env.GOOGLE_GEMINI_API_KEY ||
+    process.env.API_KEY ||
+    '';
   const aiConfigured = Boolean(rawKey.trim().replace(/^["']|["']$/g, ''));
 
   res.statusCode = 200;

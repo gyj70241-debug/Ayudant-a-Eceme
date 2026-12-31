@@ -451,7 +451,13 @@ export default async function handler(req: VercelRequest, res: ServerResponse) {
   }
 
   try {
-    const rawKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
+    const rawKey =
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+      process.env.GOOGLE_GEMINI_API_KEY ||
+      process.env.API_KEY ||
+      '';
     const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
     if (!apiKey) {
       sendJson(res, 500, {

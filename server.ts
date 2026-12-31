@@ -44,7 +44,13 @@ async function startServer() {
   app.use(express.json({ limit: '25mb' }));
 
   app.get('/api/health', (_req, res) => {
-    const rawKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
+    const rawKey =
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+      process.env.GOOGLE_GEMINI_API_KEY ||
+      process.env.API_KEY ||
+      '';
     const aiConfigured = Boolean(rawKey.trim().replace(/^["']|["']$/g, ''));
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, status: 'online', aiConfigured });

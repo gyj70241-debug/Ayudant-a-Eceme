@@ -407,7 +407,13 @@ export async function classifyDocumentPayload(
   input: ClassifyDocumentInput,
 ): Promise<ClassifyDocumentResult> {
   try {
-    const rawKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
+    const rawKey =
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+      process.env.GOOGLE_GEMINI_API_KEY ||
+      process.env.API_KEY ||
+      '';
     const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
     if (!apiKey) {
       return {
